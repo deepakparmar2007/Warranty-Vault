@@ -5,7 +5,6 @@ import {
   CalendarDays,
   CircleAlert,
   Copy,
-  FileText,
   Pencil,
   ShieldCheck,
   Trash2,
@@ -15,7 +14,6 @@ import {
   Button,
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
   EmptyState,
@@ -23,6 +21,7 @@ import {
   Skeleton,
   StatusBadge,
 } from '../components/ui/index.js';
+import DocumentVaultSection from '../components/documents/DocumentVaultSection.jsx';
 import { deleteProduct, getProductById } from '../services/productService.js';
 import {
   formatDaysRemaining,
@@ -80,6 +79,14 @@ function ProductDetailPage() {
   }, [id]);
 
   const closeDeleteModal = useCallback(() => setIsDeleteModalOpen(false), []);
+  const updateDocuments = useCallback(
+    (nextDocuments) => {
+      setProductResult((current) =>
+        current.id === id ? { ...current, documents: nextDocuments } : current,
+      );
+    },
+    [id],
+  );
 
   async function copyValue(value, label) {
     if (!navigator.clipboard?.writeText) {
@@ -326,51 +333,11 @@ function ProductDetailPage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Document Vault</CardTitle>
-          <CardDescription>
-            Documents associated with this product will be kept together here.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {documents.length > 0 ? (
-            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
-              {documents.map((document) => (
-                <li key={document._id} className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300">
-                      <FileText aria-hidden="true" className="size-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
-                        {document.fileName}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        {document.documentType} · Added {formatDisplayDate(document.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                  <a
-                    href={document.fileUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-sm font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
-                  >
-                    Open document
-                  </a>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <EmptyState
-              icon={FileText}
-              title="No documents attached yet"
-              description="Receipts, invoices, warranty cards, and product photos can be attached here when document upload is available."
-            />
-          )}
-        </CardContent>
-      </Card>
+      <DocumentVaultSection
+        productId={id}
+        documents={documents}
+        onDocumentsChange={updateDocuments}
+      />
 
       <div className="flex items-center gap-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
         <CalendarDays aria-hidden="true" className="size-4 shrink-0" />

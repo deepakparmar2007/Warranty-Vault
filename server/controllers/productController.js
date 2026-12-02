@@ -1,6 +1,13 @@
-import ImageKit from 'imagekit';
 import Document from '../models/Document.js';
 import Product from '../models/Product.js';
+import {
+  getImageKitClient,
+  ImageKitConfigurationError,
+} from '../config/imagekit.js';
+import {
+  createSignedImageKitUrl,
+  deleteImageKitFileIfPresent,
+} from '../services/imageKitService.js';
 import { calculateExpiryDate, enrichProductWithWarranty } from '../services/warrantyService.js';
 
 const editableFields = new Set([
@@ -290,10 +297,35 @@ export async function getProductById(req, res) {
     productId: product._id,
     userId: req.user._id,
   }).sort({ createdAt: -1 });
+  let accessibleDocuments = documents;
+  if (documents.length > 0) {
+    let imagekit;
+    try {
+      imagekit = getImageKitClient();
+    } catch (error) {
+      if (error instanceof ImageKitConfigurationError) {
+        return res.status(503).json({ status: 'error', message: error.message });
+      }
+      throw error;
+    }
+
+    try {
+      accessibleDocuments = documents.map((document) => ({
+        ...document.toObject(),
+        fileUrl: createSignedImageKitUrl(imagekit, document.fileUrl),
+      }));
+    } catch (error) {
+      console.error(`ImageKit document access URL generation failed: ${error.message}`);
+      return res.status(502).json({
+        status: 'error',
+        message: 'Document access links could not be generated. Please try again.',
+      });
+    }
+  }
 
   return res.status(200).json({
     product: enrichProductWithWarranty(product, warrantyThreshold(req.user)),
-    documents,
+    documents: accessibleDocuments,
   });
 }
 
@@ -347,19 +379,6 @@ export async function updateProduct(req, res) {
   });
 }
 
-function createImageKitClient() {
-  const { IMAGEKIT_PRIVATE_KEY, IMAGEKIT_PUBLIC_KEY, IMAGEKIT_URL_ENDPOINT } = process.env;
-  if (!IMAGEKIT_PRIVATE_KEY || !IMAGEKIT_PUBLIC_KEY || !IMAGEKIT_URL_ENDPOINT) {
-    return null;
-  }
-
-  return new ImageKit({
-    privateKey: IMAGEKIT_PRIVATE_KEY,
-    publicKey: IMAGEKIT_PUBLIC_KEY,
-    urlEndpoint: IMAGEKIT_URL_ENDPOINT,
-  });
-}
-
 export async function deleteProduct(req, res) {
   if (!ownsProduct(req, res)) {
     return undefined;
@@ -374,17 +393,28 @@ export async function deleteProduct(req, res) {
     productId: product._id,
     userId: req.user._id,
   }).select('fileId');
-  const imageKit = createImageKitClient();
-  if (imageKit) {
-    for (const document of documents) {
-      if (!document.fileId) {
-        continue;
-      }
 
+  const fileIds = [...new Set(documents.map((document) => document.fileId).filter(Boolean))];
+  if (fileIds.length > 0) {
+    let imagekit;
+    try {
+      imagekit = getImageKitClient();
+    } catch (error) {
+      if (error instanceof ImageKitConfigurationError) {
+        return res.status(503).json({ status: 'error', message: error.message });
+      }
+      throw error;
+    }
+
+    for (const fileId of fileIds) {
       try {
-        await imageKit.deleteFile(document.fileId);
+        await deleteImageKitFileIfPresent(imagekit, fileId);
       } catch (error) {
         console.error(`ImageKit file deletion failed for an attached document: ${error.message}`);
+        return res.status(502).json({
+          status: 'error',
+          message: 'Attached cloud documents could not be deleted. Please try again.',
+        });
       }
     }
   }

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import Logo from '../common/Logo.jsx';
 import ThemeToggle from '../common/ThemeToggle.jsx';
+import { useAuth } from '../../context/useAuth.js';
 import { Button } from '../ui/index.js';
 
 const navigation = [
@@ -28,6 +29,7 @@ function DashboardLayout() {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
   const { pathname } = useLocation();
+  const { logout, user } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -45,6 +47,16 @@ function DashboardLayout() {
 
   function closeMobileNav() {
     setIsMobileNavOpen(false);
+  }
+
+  async function handleLogout() {
+    try {
+      await logout();
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'You were signed out locally, but the server could not be reached.');
+    } finally {
+      navigate('/login', { replace: true });
+    }
   }
 
   return (
@@ -111,16 +123,16 @@ function DashboardLayout() {
         <div className="border-t border-slate-100 p-4 dark:border-slate-800">
           <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-900">
             <span className="inline-flex size-9 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-              WV
+              {user?.name?.trim()?.charAt(0)?.toUpperCase() || 'WV'}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">Your account</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">Personal vault</p>
+              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">{user?.name || 'Your account'}</p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user?.email || 'Personal vault'}</p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => toast('Sign out will be available when authentication is connected.')}
+            onClick={handleLogout}
             className="mt-3 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-900 dark:hover:text-white"
           >
             <LogOut aria-hidden="true" className="size-4" />

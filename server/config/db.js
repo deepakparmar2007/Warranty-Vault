@@ -1,9 +1,14 @@
 import mongoose from 'mongoose';
 
 export async function connectDB() {
-  if (!process.env.MONGO_URI) {
-    throw new Error('MONGO_URI is required to connect to MongoDB.');
+  const mongoUri = process.env.MONGO_URI?.trim();
+
+  if (!mongoUri) {
+    console.warn('MongoDB connection skipped: MONGO_URI is not configured.');
+    return null;
   }
 
-  return mongoose.connect(process.env.MONGO_URI);
+  await mongoose.connect(mongoUri);
+  console.info(`MongoDB connected: ${mongoose.connection.host}`);
+  return mongoose.connection;
 }

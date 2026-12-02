@@ -4,9 +4,15 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
+import mongoose from 'mongoose';
+import { connectDB } from './config/db.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 
 const app = express();
+
+connectDB().catch((error) => {
+  console.error(`MongoDB connection failed: ${error.message}`);
+});
 
 app.use(helmet());
 app.use(
@@ -32,6 +38,7 @@ app.get('/api/health', (_req, res) => {
     status: 'ok',
     service: 'Warranty Vault API',
     timestamp: new Date().toISOString(),
+    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
   });
 });
 

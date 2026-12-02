@@ -135,7 +135,11 @@ export function getWarrantyStatus(
 /**
  * Returns a plain product object with server-computed warranty status details.
  */
-export function enrichProductWithWarranty(productDoc, thresholdDays = 30) {
+export function enrichProductWithWarranty(
+  productDoc,
+  thresholdDays = 30,
+  referenceDate = new Date(),
+) {
   if (!productDoc || typeof productDoc !== 'object') {
     throw new TypeError('productDoc must be a Product document or plain object.');
   }
@@ -145,6 +149,7 @@ export function enrichProductWithWarranty(productDoc, thresholdDays = 30) {
     product.purchaseDate,
     product.expiryDate,
     thresholdDays,
+    referenceDate,
   );
 
   return {

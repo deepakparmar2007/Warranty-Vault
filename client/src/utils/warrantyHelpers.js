@@ -1,4 +1,3 @@
-const millisecondsPerDay = 24 * 60 * 60 * 1000;
 const currencyFormatter = new Intl.NumberFormat('en-IN', {
   style: 'currency',
   currency: 'INR',

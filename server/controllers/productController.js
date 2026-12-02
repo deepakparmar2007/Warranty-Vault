@@ -1,0 +1,399 @@
+import ImageKit from 'imagekit';
+import Document from '../models/Document.js';
+import Product from '../models/Product.js';
+import { calculateExpiryDate, enrichProductWithWarranty } from '../services/warrantyService.js';
+
+const editableFields = new Set([
+  'name',
+  'category',
+  'brand',
+  'seller',
+  'purchaseDate',
+  'purchasePrice',
+  'invoiceNumber',
+  'serialNumber',
+  'warrantyDuration',
+  'warrantyUnit',
+  'description',
+]);
+const requiredFields = ['name', 'category', 'purchaseDate', 'warrantyDuration', 'warrantyUnit'];
+const stringFields = ['name', 'brand', 'seller', 'invoiceNumber', 'serialNumber', 'description'];
+const productCategories = Product.schema.path('category').enumValues;
+const warrantyUnits = Product.schema.path('warrantyUnit').enumValues;
+const sortOptions = {
+  expiryAsc: { expiryDate: 1, _id: 1 },
+  expiryDesc: { expiryDate: -1, _id: -1 },
+  newest: { createdAt: -1, _id: -1 },
+  priceDesc: { purchasePrice: -1, _id: -1 },
+};
+const statuses = new Set(['Active', 'Expiring Soon', 'Expired']);
+const dayMilliseconds = 24 * 60 * 60 * 1000;
+
+function badRequest(res, message) {
+  return res.status(400).json({ status: 'error', message });
+}
+
+function validateProductInput(input, { requireAll = false } = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { data: null, error: 'A product object is required.' };
+  }
+
+  const unsupportedField = Object.keys(input).find((field) => !editableFields.has(field));
+  if (unsupportedField) {
+    return { data: null, error: `Unsupported product field: ${unsupportedField}.` };
+  }
+
+  const data = {};
+  for (const field of stringFields) {
+    if (!Object.hasOwn(input, field)) {
+      continue;
+    }
+
+    if (typeof input[field] !== 'string') {
+      return { data: null, error: `${field} must be a string.` };
+    }
+    data[field] = input[field].trim();
+  }
+
+  if (Object.hasOwn(data, 'name') && data.name.length === 0) {
+    return { data: null, error: 'Product name is required.' };
+  }
+  if (Object.hasOwn(data, 'name') && data.name.length > 120) {
+    return { data: null, error: 'Product name must be 120 characters or fewer.' };
+  }
+  if (Object.hasOwn(data, 'description') && data.description.length > 1000) {
+    return { data: null, error: 'Description must be 1000 characters or fewer.' };
+  }
+
+  if (Object.hasOwn(input, 'category')) {
+    if (typeof input.category !== 'string' || !productCategories.includes(input.category)) {
+      return { data: null, error: 'Choose a valid product category.' };
+    }
+    data.category = input.category;
+  }
+
+  if (Object.hasOwn(input, 'purchaseDate')) {
+    data.purchaseDate = input.purchaseDate;
+  }
+
+  for (const field of ['purchasePrice', 'warrantyDuration']) {
+    if (!Object.hasOwn(input, field)) {
+      continue;
+    }
+
+    if (typeof input[field] !== 'number' && typeof input[field] !== 'string') {
+      return { data: null, error: `${field} must be a valid number.` };
+    }
+
+    const rawValue = typeof input[field] === 'string' ? input[field].trim() : input[field];
+    if (rawValue === '') {
+      if (field === 'purchasePrice') {
+        data.purchasePrice = 0;
+        continue;
+      }
+      return { data: null, error: `${field} must be a valid number.` };
+    }
+
+    const value = Number(rawValue);
+    if (!Number.isFinite(value) || value < 0) {
+      return { data: null, error: `${field} must be a non-negative number.` };
+    }
+    if (field === 'warrantyDuration' && !Number.isSafeInteger(value)) {
+      return { data: null, error: 'Warranty duration must be a non-negative integer.' };
+    }
+    data[field] = value;
+  }
+
+  if (Object.hasOwn(input, 'warrantyUnit')) {
+    if (typeof input.warrantyUnit !== 'string' || !warrantyUnits.includes(input.warrantyUnit)) {
+      return { data: null, error: 'Warranty unit must be months or years.' };
+    }
+    data.warrantyUnit = input.warrantyUnit;
+  }
+
+  if (requireAll) {
+    const missingField = requiredFields.find(
+      (field) =>
+        !Object.hasOwn(input, field) ||
+        input[field] === null ||
+        input[field] === undefined ||
+        (typeof input[field] === 'string' && input[field].trim() === ''),
+    );
+    if (missingField) {
+      return { data: null, error: `${missingField} is required.` };
+    }
+  } else if (Object.keys(input).length === 0) {
+    return { data: null, error: 'At least one product field must be provided.' };
+  }
+
+  return { data, error: null };
+}
+
+function parsePageNumber(value, defaultValue, field, maximum = Number.MAX_SAFE_INTEGER) {
+  if (value === undefined) {
+    return { value: defaultValue, error: null };
+  }
+
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    return { value: null, error: `${field} must be a single integer value.` };
+  }
+
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > maximum) {
+    return { value: null, error: `${field} must be an integer between 1 and ${maximum}.` };
+  }
+
+  return { value: parsed, error: null };
+}
+
+function utcDayStart(date) {
+  const start = new Date(0);
+  start.setUTCFullYear(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  start.setUTCHours(0, 0, 0, 0);
+  return start;
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function ownsProduct(req, res) {
+  if (!/^[\da-f]{24}$/i.test(req.params.id)) {
+    badRequest(res, 'A valid product ID is required.');
+    return false;
+  }
+  return true;
+}
+
+function warrantyThreshold(user) {
+  return user.expiringSoonThresholdDays || 30;
+}
+
+export async function createProduct(req, res) {
+  const { data, error } = validateProductInput(req.body, { requireAll: true });
+  if (error) {
+    return badRequest(res, error);
+  }
+
+  let expiryDate;
+  try {
+    expiryDate = calculateExpiryDate(data.purchaseDate, data.warrantyDuration, data.warrantyUnit);
+  } catch (validationError) {
+    return badRequest(res, validationError.message);
+  }
+
+  data.purchaseDate = new Date(data.purchaseDate);
+  const product = await Product.create({
+    ...data,
+    userId: req.user._id,
+    expiryDate,
+  });
+
+  return res.status(201).json({
+    product: enrichProductWithWarranty(product, warrantyThreshold(req.user)),
+  });
+}
+
+export async function getProducts(req, res) {
+  const referenceDate = new Date();
+  const search = req.query.search;
+  const category = req.query.category;
+  const status = req.query.status;
+  const sortKey = req.query.sort || 'expiryAsc';
+
+  if (search !== undefined && (typeof search !== 'string' || search.length > 100)) {
+    return badRequest(res, 'Search must be 100 characters or fewer.');
+  }
+  if (category !== undefined && typeof category !== 'string') {
+    return badRequest(res, 'Category must be a single value.');
+  }
+  if (category !== undefined && category !== 'All' && !productCategories.includes(category)) {
+    return badRequest(res, 'Choose a valid product category.');
+  }
+  if (status !== undefined && (typeof status !== 'string' || (status !== 'All' && !statuses.has(status)))) {
+    return badRequest(res, 'Choose a valid warranty status.');
+  }
+  if (typeof sortKey !== 'string' || !Object.hasOwn(sortOptions, sortKey)) {
+    return badRequest(res, 'Choose a valid sort order.');
+  }
+
+  const { value: page, error: pageError } = parsePageNumber(req.query.page, 1, 'page');
+  if (pageError) {
+    return badRequest(res, pageError);
+  }
+  const { value: limit, error: limitError } = parsePageNumber(req.query.limit, 12, 'limit', 100);
+  if (limitError) {
+    return badRequest(res, limitError);
+  }
+  if (!Number.isSafeInteger((page - 1) * limit)) {
+    return badRequest(res, 'The requested page is too large.');
+  }
+
+  const filter = { userId: req.user._id };
+  if (search?.trim()) {
+    const expression = new RegExp(escapeRegex(search.trim()), 'i');
+    filter.$or = ['name', 'brand', 'seller', 'invoiceNumber', 'serialNumber'].map((field) => ({
+      [field]: expression,
+    }));
+  }
+  if (category && category !== 'All') {
+    filter.category = category;
+  }
+
+  if (status && status !== 'All') {
+    const today = utcDayStart(referenceDate);
+    const thresholdDays = warrantyThreshold(req.user);
+    const expiringCutoff = new Date(today.getTime() + (thresholdDays + 1) * dayMilliseconds);
+
+    if (status === 'Expired') {
+      filter.expiryDate = { $lt: today };
+    } else if (status === 'Expiring Soon') {
+      filter.expiryDate = { $gte: today, $lt: expiringCutoff };
+    } else {
+      filter.expiryDate = { $gte: expiringCutoff };
+    }
+  }
+
+  const [total, products] = await Promise.all([
+    Product.countDocuments(filter),
+    Product.find(filter)
+      .sort(sortOptions[sortKey])
+      .skip((page - 1) * limit)
+      .limit(limit),
+  ]);
+  const thresholdDays = warrantyThreshold(req.user);
+
+  return res.status(200).json({
+    products: products.map((product) =>
+      enrichProductWithWarranty(product, thresholdDays, referenceDate),
+    ),
+    pagination: {
+      total,
+      page,
+      pages: Math.ceil(total / limit),
+      limit,
+    },
+  });
+}
+
+export async function getProductById(req, res) {
+  if (!ownsProduct(req, res)) {
+    return undefined;
+  }
+
+  const product = await Product.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!product) {
+    return res.status(404).json({ status: 'error', message: 'Product not found.' });
+  }
+
+  const documents = await Document.find({
+    productId: product._id,
+    userId: req.user._id,
+  }).sort({ createdAt: -1 });
+
+  return res.status(200).json({
+    product: enrichProductWithWarranty(product, warrantyThreshold(req.user)),
+    documents,
+  });
+}
+
+export async function updateProduct(req, res) {
+  if (!ownsProduct(req, res)) {
+    return undefined;
+  }
+
+  const { data, error } = validateProductInput(req.body);
+  if (error) {
+    return badRequest(res, error);
+  }
+
+  const product = await Product.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!product) {
+    return res.status(404).json({ status: 'error', message: 'Product not found.' });
+  }
+
+  const updatesWarranty = ['purchaseDate', 'warrantyDuration', 'warrantyUnit'].some((field) =>
+    Object.hasOwn(data, field),
+  );
+  if (updatesWarranty) {
+    const purchaseDate = data.purchaseDate ?? product.purchaseDate;
+    const warrantyDuration = data.warrantyDuration ?? product.warrantyDuration;
+    const warrantyUnit = data.warrantyUnit ?? product.warrantyUnit;
+
+    try {
+      data.expiryDate = calculateExpiryDate(purchaseDate, warrantyDuration, warrantyUnit);
+    } catch (validationError) {
+      return badRequest(res, validationError.message);
+    }
+    if (Object.hasOwn(data, 'purchaseDate')) {
+      data.purchaseDate = new Date(data.purchaseDate);
+    }
+  }
+
+  const updatedProduct = await Product.findOneAndUpdate(
+    { _id: product._id, userId: req.user._id, __v: product.__v },
+    { $set: data, $inc: { __v: 1 } },
+    { new: true, runValidators: true },
+  );
+  if (!updatedProduct) {
+    return res.status(409).json({
+      status: 'error',
+      message: 'This product changed while you were editing it. Reload and try again.',
+    });
+  }
+
+  return res.status(200).json({
+    product: enrichProductWithWarranty(updatedProduct, warrantyThreshold(req.user)),
+  });
+}
+
+function createImageKitClient() {
+  const { IMAGEKIT_PRIVATE_KEY, IMAGEKIT_PUBLIC_KEY, IMAGEKIT_URL_ENDPOINT } = process.env;
+  if (!IMAGEKIT_PRIVATE_KEY || !IMAGEKIT_PUBLIC_KEY || !IMAGEKIT_URL_ENDPOINT) {
+    return null;
+  }
+
+  return new ImageKit({
+    privateKey: IMAGEKIT_PRIVATE_KEY,
+    publicKey: IMAGEKIT_PUBLIC_KEY,
+    urlEndpoint: IMAGEKIT_URL_ENDPOINT,
+  });
+}
+
+export async function deleteProduct(req, res) {
+  if (!ownsProduct(req, res)) {
+    return undefined;
+  }
+
+  const product = await Product.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!product) {
+    return res.status(404).json({ status: 'error', message: 'Product not found.' });
+  }
+
+  const documents = await Document.find({
+    productId: product._id,
+    userId: req.user._id,
+  }).select('fileId');
+  const imageKit = createImageKitClient();
+  if (imageKit) {
+    for (const document of documents) {
+      if (!document.fileId) {
+        continue;
+      }
+
+      try {
+        await imageKit.deleteFile(document.fileId);
+      } catch (error) {
+        console.error(`ImageKit file deletion failed for an attached document: ${error.message}`);
+      }
+    }
+  }
+
+  await Document.deleteMany({ productId: product._id, userId: req.user._id });
+  const deletion = await Product.deleteOne({ _id: product._id, userId: req.user._id });
+  if (deletion.deletedCount !== 1) {
+    return res.status(404).json({ status: 'error', message: 'Product not found.' });
+  }
+
+  return res.status(200).json({ message: 'Product deleted successfully' });
+}

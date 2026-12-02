@@ -9,22 +9,34 @@ import mongoose from 'mongoose';
 import cron from 'node-cron';
 import { connectDB } from './config/db.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
+import { sanitizeMiddleware } from './middleware/sanitizeMiddleware.js';
 import authRoutes from './routes/authRoutes.js';
 import productRoutes from './routes/productRoutes.js';
 import documentRoutes from './routes/documentRoutes.js';
 import reminderRoutes from './routes/reminderRoutes.js';
 import { processReminders } from './services/reminderService.js';
 
+const defaultClientOrigin = 'http://localhost:5173';
+const clientOrigins = (process.env.CLIENT_URL || defaultClientOrigin)
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+if (clientOrigins.length === 0) {
+  clientOrigins.push(defaultClientOrigin);
+}
+
 const app = express();
+app.set('trust proxy', 1);
 
 app.use(helmet());
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: clientOrigins,
     credentials: true,
   }),
 );
 app.use(express.json({ limit: '10mb' }));
+app.use(sanitizeMiddleware);
 app.use(cookieParser());
 app.use(
   '/api',

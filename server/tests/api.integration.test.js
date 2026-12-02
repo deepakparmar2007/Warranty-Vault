@@ -13,6 +13,7 @@ import ReminderPreference from '../models/ReminderPreference.js';
 import User from '../models/User.js';
 
 process.env.NODE_ENV = 'test';
+process.env.CLIENT_URL = 'http://localhost:5173,https://warranty-vault.vercel.app';
 const { app } = await import('../server.js');
 const mongoUriConfigured = Boolean(process.env.MONGO_URI?.trim());
 const uniqueSuffix = `${Date.now()}_${randomUUID().replace(/-/g, '')}`;
@@ -50,6 +51,26 @@ after(async () => {
   }
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
+  }
+});
+
+test('server trusts Render proxy and supports comma-separated CORS origins', async () => {
+  const allowedOrigin = 'https://warranty-vault.vercel.app';
+  assert.equal(app.get('trust proxy'), 1);
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/health`, {
+      headers: { Origin: allowedOrigin },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('access-control-allow-origin'), allowedOrigin);
+    assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+    assert.ok(response.headers.has('content-security-policy'));
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
   }
 });
 

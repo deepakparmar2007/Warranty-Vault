@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import { pathToFileURL } from 'node:url';
 import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
@@ -15,10 +16,6 @@ import reminderRoutes from './routes/reminderRoutes.js';
 import { processReminders } from './services/reminderService.js';
 
 const app = express();
-
-connectDB().catch((error) => {
-  console.error(`MongoDB connection failed: ${error.message}`);
-});
 
 app.use(helmet());
 app.use(
@@ -56,7 +53,16 @@ app.get('/api/health', (_req, res) => {
 app.use(notFoundHandler);
 app.use(errorHandler);
 
-if (process.env.NODE_ENV !== 'test') {
+export { app };
+
+const isMainModule =
+  process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (isMainModule && process.env.NODE_ENV !== 'test') {
+  connectDB().catch((error) => {
+    console.error(`MongoDB connection failed: ${error.message}`);
+  });
+
   cron.schedule('0 9 * * *', async () => {
     try {
       const summary = await processReminders();
@@ -65,9 +71,9 @@ if (process.env.NODE_ENV !== 'test') {
       console.error(`Daily warranty reminder run failed: ${error.message}`);
     }
   });
-}
 
-const port = process.env.PORT || 5000;
-app.listen(port, () => {
-  console.log(`Warranty Vault API listening on port ${port}`);
-});
+  const port = process.env.PORT || 5000;
+  app.listen(port, () => {
+    console.log(`Warranty Vault API listening on port ${port}`);
+  });
+}

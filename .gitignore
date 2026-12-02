@@ -1,0 +1,25 @@
+﻿# Dependencies
+node_modules/
+
+# Environment secrets
+.env
+.env.local
+.env.development
+.env.production
+
+# Build output and test artifacts
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Editor settings
+.vscode/*
+!.vscode/extensions.json

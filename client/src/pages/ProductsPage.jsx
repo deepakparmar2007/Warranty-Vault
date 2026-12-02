@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CalendarDays, CircleAlert, PackagePlus, Search, Tag } from 'lucide-react';
 import {
   Button,
@@ -13,6 +13,7 @@ import {
   SkeletonCard,
   StatusBadge,
 } from '../components/ui/index.js';
+import useDebounce from '../hooks/useDebounce.js';
 import { PRODUCT_CATEGORIES } from '../utils/constants.js';
 import {
   formatDaysRemaining,
@@ -21,73 +22,103 @@ import {
 } from '../utils/warrantyHelpers.js';
 import { getProducts } from '../services/productService.js';
 
+const STATUSES = ['All', 'Active', 'Expiring Soon', 'Expired'];
+const SORT_OPTIONS = [
+  { value: 'expiryAsc', label: 'Expiry: Soonest First' },
+  { value: 'expiryDesc', label: 'Expiry: Latest First' },
+  { value: 'newest', label: 'Recently Added' },
+  { value: 'priceDesc', label: 'Price: High to Low' },
+];
+
 function ProductsPage() {
   const navigate = useNavigate();
-  const [filters, setFilters] = useState({
-    search: '',
-    category: 'All',
-    status: 'All',
-    sort: 'expiryAsc',
-    page: 1,
-  });
+  const [searchParams, setSearchParams] = useSearchParams();
   const [products, setProducts] = useState([]);
   const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 0, limit: 12 });
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
+  const [loadedRequestKey, setLoadedRequestKey] = useState(null);
+  const [requestError, setRequestError] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(async () => {
-      setLoading(true);
-      setLoadError('');
+  const search = searchParams.get('search') || '';
+  const categoryParam = searchParams.get('category') || 'All';
+  const category = PRODUCT_CATEGORIES.includes(categoryParam) ? categoryParam : 'All';
+  const statusParam = searchParams.get('status') || 'All';
+  const status = STATUSES.includes(statusParam) ? statusParam : 'All';
+  const sortParam = searchParams.get('sort') || 'expiryAsc';
+  const sort = SORT_OPTIONS.some((option) => option.value === sortParam) ? sortParam : 'expiryAsc';
+  const pageParam = Number(searchParams.get('page') || 1);
+  const page = Number.isSafeInteger(pageParam) && pageParam > 0 ? pageParam : 1;
+  const debouncedSearch = useDebounce(search, 350);
+  const requestKey = JSON.stringify([search, debouncedSearch, category, status, sort, page, reloadKey]);
+  const loading = search !== debouncedSearch || loadedRequestKey !== requestKey;
+  const loadError = requestError?.key === requestKey ? requestError.message : '';
 
-      try {
-        const result = await getProducts(
-          {
-            ...filters,
-            search: filters.search.trim() || undefined,
-          },
-          { signal: controller.signal },
-        );
+  useEffect(() => {
+    if (search !== debouncedSearch) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+
+    getProducts(
+      {
+        search: debouncedSearch.trim() || undefined,
+        category: category === 'All' ? undefined : category,
+        status: status === 'All' ? undefined : status,
+        sort,
+        page,
+      },
+      { signal: controller.signal },
+    )
+      .then((result) => {
         setProducts(result.products);
         setPagination(result.pagination);
-      } catch (error) {
+        setRequestError(null);
+      })
+      .catch((error) => {
         if (!controller.signal.aborted) {
-          setLoadError(error.response?.data?.message || 'We could not load your products.');
+          setProducts([]);
+          setPagination({ total: 0, page: 1, pages: 0, limit: 12 });
+          setRequestError({
+            key: requestKey,
+            message: error.response?.data?.message || 'We could not load your products.',
+          });
         }
-      } finally {
+      })
+      .finally(() => {
         if (!controller.signal.aborted) {
-          setLoading(false);
+          setLoadedRequestKey(requestKey);
         }
+      });
+
+    return () => controller.abort();
+  }, [category, debouncedSearch, page, reloadKey, requestKey, search, sort, status]);
+
+  function updateParam(key, value) {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (value === '' || value === 'All' || (key === 'sort' && value === 'expiryAsc') || (key === 'page' && value === 1)) {
+        next.delete(key);
+      } else {
+        next.set(key, String(value));
       }
-    }, 180);
 
-    return () => {
-      window.clearTimeout(timeoutId);
-      controller.abort();
-    };
-  }, [filters, reloadKey]);
-
-  function updateFilter(key, value) {
-    setFilters((current) => ({ ...current, [key]: value, page: 1 }));
+      if (key !== 'page') {
+        next.delete('page');
+      }
+      return next;
+    }, { replace: true });
   }
 
   function resetFilters() {
-    setFilters({
-      search: '',
-      category: 'All',
-      status: 'All',
-      sort: 'expiryAsc',
-      page: 1,
-    });
+    setSearchParams({}, { replace: true });
   }
 
   const hasActiveFilters =
-    filters.search.trim() !== '' ||
-    filters.category !== 'All' ||
-    filters.status !== 'All' ||
-    filters.sort !== 'expiryAsc';
+    search.trim() !== '' ||
+    category !== 'All' ||
+    status !== 'All' ||
+    sort !== 'expiryAsc';
 
   return (
     <div className="space-y-6">
@@ -115,47 +146,64 @@ function ProductsPage() {
 
       <section
         aria-label="Product filters"
-        className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:grid-cols-2 xl:grid-cols-4"
+        className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900"
       >
-        <Input
-          label="Search products"
-          placeholder="Name, brand, seller, serial..."
-          leftIcon={<Search aria-hidden="true" className="size-4" />}
-          value={filters.search}
-          onChange={(event) => updateFilter('search', event.target.value)}
-        />
-        <Select
-          label="Category"
-          placeholder=""
-          value={filters.category}
-          onChange={(event) => updateFilter('category', event.target.value)}
-          options={[
-            { value: 'All', label: 'All categories' },
-            ...PRODUCT_CATEGORIES,
-          ]}
-        />
-        <Select
-          label="Warranty status"
-          placeholder=""
-          value={filters.status}
-          onChange={(event) => updateFilter('status', event.target.value)}
-          options={['All', 'Active', 'Expiring Soon', 'Expired'].map((status) => ({
-            value: status,
-            label: status === 'All' ? 'All statuses' : status,
-          }))}
-        />
-        <Select
-          label="Sort by"
-          placeholder=""
-          value={filters.sort}
-          onChange={(event) => updateFilter('sort', event.target.value)}
-          options={[
-            { value: 'expiryAsc', label: 'Expiry date: soonest' },
-            { value: 'expiryDesc', label: 'Expiry date: latest' },
-            { value: 'newest', label: 'Recently added' },
-            { value: 'priceDesc', label: 'Price: high to low' },
-          ]}
-        />
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(16rem,1.5fr)_minmax(12rem,1fr)_minmax(13rem,1fr)]">
+          <Input
+            label="Search products"
+            placeholder="Name, brand, seller, invoice, or serial..."
+            leftIcon={<Search aria-hidden="true" className="size-4" />}
+            value={search}
+            maxLength={100}
+            onChange={(event) => updateParam('search', event.target.value)}
+          />
+          <Select
+            label="Category"
+            placeholder=""
+            value={category}
+            onChange={(event) => updateParam('category', event.target.value)}
+            options={[
+              { value: 'All', label: 'All categories' },
+              ...PRODUCT_CATEGORIES,
+            ]}
+          />
+          <Select
+            label="Sort by"
+            placeholder=""
+            value={sort}
+            onChange={(event) => updateParam('sort', event.target.value)}
+            options={SORT_OPTIONS}
+          />
+        </div>
+
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by warranty status">
+            <span className="mr-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Status</span>
+            {STATUSES.map((statusOption) => {
+              const isSelected = status === statusOption;
+              return (
+                <button
+                  key={statusOption}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => updateParam('status', statusOption)}
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {statusOption}
+                </button>
+              );
+            })}
+          </div>
+          {hasActiveFilters && (
+            <Button variant="ghost" size="sm" onClick={resetFilters}>
+              Clear Filters
+            </Button>
+          )}
+        </div>
       </section>
 
       {loadError ? (
@@ -176,7 +224,7 @@ function ProductsPage() {
       ) : products.length === 0 ? (
         <EmptyState
           icon={PackagePlus}
-          title={hasActiveFilters ? 'No matching products' : 'Your vault is ready'}
+          title={hasActiveFilters ? 'No products match your current filters' : 'No products added yet'}
           description={
             hasActiveFilters
               ? 'Try adjusting your search or filters to find another product.'
@@ -185,7 +233,7 @@ function ProductsPage() {
           action={
             hasActiveFilters ? (
               <Button variant="outline" onClick={resetFilters}>
-                Clear filters
+                Reset Filters
               </Button>
             ) : (
               <Button onClick={() => navigate('/products/new')}>Add your first product</Button>
@@ -249,7 +297,7 @@ function ProductsPage() {
                       to={`/claim/${product._id}`}
                       className="text-sm font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
                     >
-                      Claim view
+                      Prepare Claim
                     </Link>
                   </div>
                 </CardContent>
@@ -267,7 +315,7 @@ function ProductsPage() {
                   variant="outline"
                   size="sm"
                   disabled={pagination.page <= 1}
-                  onClick={() => setFilters((current) => ({ ...current, page: current.page - 1 }))}
+                  onClick={() => updateParam('page', pagination.page - 1)}
                 >
                   Previous
                 </Button>
@@ -275,7 +323,7 @@ function ProductsPage() {
                   variant="outline"
                   size="sm"
                   disabled={pagination.page >= pagination.pages}
-                  onClick={() => setFilters((current) => ({ ...current, page: current.page + 1 }))}
+                  onClick={() => updateParam('page', pagination.page + 1)}
                 >
                   Next
                 </Button>

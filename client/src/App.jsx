@@ -1,10 +1,10 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import ProtectedRoute from './components/auth/ProtectedRoute.jsx';
 import DashboardLayout from './components/layout/DashboardLayout.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { ThemeProvider } from './context/ThemeContext.jsx';
-import ClaimViewPage from './pages/ClaimViewPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
@@ -17,6 +17,8 @@ import RegisterPage from './pages/RegisterPage.jsx';
 import RemindersPage from './pages/RemindersPage.jsx';
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
+
+const ClaimViewPage = lazy(() => import('./pages/ClaimViewPage.jsx'));
 
 function App() {
   return (
@@ -37,7 +39,14 @@ function App() {
                 <Route path="/products/new" element={<ProductFormPage />} />
                 <Route path="/products/:id/edit" element={<ProductFormPage />} />
                 <Route path="/products/:id" element={<ProductDetailPage />} />
-                <Route path="/claim/:id" element={<ClaimViewPage />} />
+                <Route
+                  path="/claim/:id"
+                  element={
+                    <Suspense fallback={<div role="status" className="py-12 text-center text-sm text-slate-500">Loading claim packet...</div>}>
+                      <ClaimViewPage />
+                    </Suspense>
+                  }
+                />
                 <Route path="/reminders" element={<RemindersPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>

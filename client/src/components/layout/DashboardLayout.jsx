@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
@@ -28,9 +28,11 @@ const navigation = [
 function DashboardLayout() {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
-  const { pathname } = useLocation();
+  const location = useLocation();
+  const { pathname } = location;
   const { logout, user } = useAuth();
   const navigate = useNavigate();
+  const quickSearchInput = useRef(null);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(min-width: 1024px)');
@@ -45,8 +47,21 @@ function DashboardLayout() {
     return () => mediaQuery.removeEventListener('change', updateDesktopState);
   }, []);
 
+  useEffect(() => {
+    if (quickSearchInput.current) {
+      quickSearchInput.current.value = new URLSearchParams(location.search).get('search') || '';
+    }
+  }, [location.search]);
+
   function closeMobileNav() {
     setIsMobileNavOpen(false);
+  }
+
+  function submitQuickSearch(event) {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const query = String(formData.get('search') || '').trim();
+    navigate(query ? `/products?search=${encodeURIComponent(query)}` : '/products');
   }
 
   async function handleLogout() {
@@ -71,7 +86,7 @@ function DashboardLayout() {
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 dark:border-slate-800 dark:bg-slate-950 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 dark:border-slate-800 dark:bg-slate-950 lg:translate-x-0 print:hidden ${
           isMobileNavOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
         aria-label="Workspace sidebar"
@@ -141,8 +156,8 @@ function DashboardLayout() {
         </div>
       </aside>
 
-      <div className="lg:pl-64">
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90">
+      <div className="lg:pl-64 print:pl-0">
+        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-950/90 print:hidden">
           <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
             <button
               type="button"
@@ -154,20 +169,23 @@ function DashboardLayout() {
               <Menu aria-hidden="true" className="size-5" />
             </button>
 
-            <label className="relative hidden max-w-md flex-1 md:block">
+            <form
+              onSubmit={submitQuickSearch}
+              role="search"
+              className="relative hidden max-w-md flex-1 md:block"
+            >
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
               <input
+                ref={quickSearchInput}
                 type="search"
-                readOnly
-                onClick={() => navigate('/products')}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') navigate('/products');
-                }}
+                name="search"
+                defaultValue={new URLSearchParams(location.search).get('search') || ''}
+                maxLength={100}
                 aria-label="Search products"
-                placeholder="Search products, brands, or serial numbers"
-                className="h-10 w-full cursor-pointer rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-700 outline-none placeholder:text-slate-400 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                placeholder="Search products, brands, sellers, or serial numbers"
+                className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-700 outline-none placeholder:text-slate-400 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
               />
-            </label>
+            </form>
 
             <div className="ml-auto flex items-center gap-2 sm:gap-3">
               <ThemeToggle showLabel={false} />
@@ -189,9 +207,9 @@ function DashboardLayout() {
           </div>
         </header>
 
-        <main className="mx-auto min-h-[calc(100vh-4rem)] max-w-7xl px-4 py-7 sm:px-6 sm:py-9 lg:px-8">
+        <main className="mx-auto min-h-[calc(100vh-4rem)] max-w-7xl px-4 py-7 sm:px-6 sm:py-9 lg:px-8 print:min-h-0 print:max-w-none print:px-0 print:py-0">
           <Outlet />
-          <footer className="mt-12 border-t border-slate-200 py-5 text-center text-xs leading-5 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          <footer className="mt-12 border-t border-slate-200 py-5 text-center text-xs leading-5 text-slate-500 dark:border-slate-800 dark:text-slate-400 print:hidden">
             Warranty calculations are based on user-provided purchase and document records.
           </footer>
         </main>

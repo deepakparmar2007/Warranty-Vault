@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   Bell,
+  CheckCheck,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -16,6 +17,11 @@ import Logo from '../common/Logo.jsx';
 import ThemeToggle from '../common/ThemeToggle.jsx';
 import { useAuth } from '../../context/useAuth.js';
 import { Button } from '../ui/index.js';
+import {
+  getNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+} from '../../services/reminderService.js';
 
 const navigation = [
   { label: 'Dashboard', to: '/dashboard', icon: LayoutDashboard, end: true },
@@ -28,11 +34,35 @@ const navigation = [
 function DashboardLayout() {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+  const [notifications, setNotifications] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isNotificationsLoading, setIsNotificationsLoading] = useState(true);
   const location = useLocation();
   const { pathname } = location;
   const { logout, user } = useAuth();
   const navigate = useNavigate();
   const quickSearchInput = useRef(null);
+  const notificationPanelRef = useRef(null);
+
+  const refreshNotifications = useCallback(async (config = {}) => {
+    try {
+      const result = await getNotifications(config);
+      if (!Array.isArray(result.notifications) || !Number.isSafeInteger(result.unreadCount)) {
+        throw new Error('The notification response was incomplete.');
+      }
+      setNotifications(result.notifications);
+      setUnreadCount(result.unreadCount);
+    } catch (error) {
+      if (!config.signal?.aborted) {
+        toast.error(error.response?.data?.message || 'Notifications could not be loaded.');
+      }
+    } finally {
+      if (!config.signal?.aborted) {
+        setIsNotificationsLoading(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(min-width: 1024px)');
@@ -53,6 +83,56 @@ function DashboardLayout() {
     }
   }, [location.search]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    getNotifications({ signal: controller.signal })
+      .then((result) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (!Array.isArray(result.notifications) || !Number.isSafeInteger(result.unreadCount)) {
+          throw new Error('The notification response was incomplete.');
+        }
+        setNotifications(result.notifications);
+        setUnreadCount(result.unreadCount);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          toast.error(error.response?.data?.message || 'Notifications could not be loaded.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsNotificationsLoading(false);
+        }
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!isNotificationsOpen) {
+      return undefined;
+    }
+
+    function closeOnOutsideClick(event) {
+      if (!notificationPanelRef.current?.contains(event.target)) {
+        setIsNotificationsOpen(false);
+      }
+    }
+    function closeOnEscape(event) {
+      if (event.key === 'Escape') {
+        setIsNotificationsOpen(false);
+      }
+    }
+
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isNotificationsOpen]);
+
   function closeMobileNav() {
     setIsMobileNavOpen(false);
   }
@@ -71,6 +151,48 @@ function DashboardLayout() {
       toast.error(error.response?.data?.message || 'You were signed out locally, but the server could not be reached.');
     } finally {
       navigate('/login', { replace: true });
+    }
+  }
+
+  async function handleNotificationClick(notification) {
+    setIsNotificationsOpen(false);
+    if (!notification.isRead) {
+      try {
+        await markNotificationRead(notification._id);
+        setNotifications((current) =>
+          current.map((item) =>
+            item._id === notification._id ? { ...item, isRead: true } : item,
+          ),
+        );
+        setUnreadCount((count) => Math.max(0, count - 1));
+      } catch (error) {
+        toast.error(error.response?.data?.message || 'Notification could not be marked as read.');
+      }
+    }
+
+    const productId =
+      notification.productId && typeof notification.productId === 'object'
+        ? notification.productId._id
+        : notification.productId;
+    navigate(productId ? `/products/${productId}` : '/reminders');
+  }
+
+  async function handleMarkAllNotificationsRead() {
+    try {
+      await markAllNotificationsRead();
+      setNotifications((current) => current.map((notification) => ({ ...notification, isRead: true })));
+      setUnreadCount(0);
+    } catch (error) {
+      toast.error(error.response?.data?.message || 'Notifications could not be marked as read.');
+    }
+  }
+
+  function toggleNotifications() {
+    const open = !isNotificationsOpen;
+    setIsNotificationsOpen(open);
+    if (open) {
+      setIsNotificationsLoading(true);
+      void refreshNotifications();
     }
   }
 
@@ -189,15 +311,97 @@ function DashboardLayout() {
 
             <div className="ml-auto flex items-center gap-2 sm:gap-3">
               <ThemeToggle showLabel={false} />
-              <button
-                type="button"
-                onClick={() => toast('Reminder notifications will appear here.')}
-                aria-label="Notifications, unread placeholder"
-                className="relative inline-flex size-10 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <Bell aria-hidden="true" className="size-5" />
-                <span className="absolute right-2 top-2 size-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-950" />
-              </button>
+              <div ref={notificationPanelRef} className="relative">
+                <button
+                  type="button"
+                  onClick={toggleNotifications}
+                  aria-label={`Notifications, ${unreadCount} unread`}
+                  aria-expanded={isNotificationsOpen}
+                  aria-controls="notification-popover"
+                  className="relative inline-flex size-10 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Bell aria-hidden="true" className="size-5" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -right-1 -top-1 inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white ring-2 ring-white dark:ring-slate-950">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+                {isNotificationsOpen && (
+                  <section
+                    id="notification-popover"
+                    aria-label="Recent notifications"
+                    className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900 sm:w-96"
+                  >
+                    <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3 dark:border-slate-800">
+                      <div>
+                        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Notifications</h2>
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          {unreadCount} unread
+                        </p>
+                      </div>
+                      {unreadCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleMarkAllNotificationsRead}
+                          className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-96 overflow-y-auto">
+                      {isNotificationsLoading ? (
+                        <p role="status" className="px-4 py-8 text-center text-sm text-slate-500">
+                          Loading notifications...
+                        </p>
+                      ) : notifications.length > 0 ? (
+                        <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                          {notifications.slice(0, 8).map((notification) => (
+                            <li key={notification._id}>
+                              <button
+                                type="button"
+                                onClick={() => handleNotificationClick(notification)}
+                                className="flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/70"
+                              >
+                                <span
+                                  aria-label={notification.isRead ? 'Read' : 'Unread'}
+                                  className={`mt-1.5 inline-flex size-2.5 shrink-0 rounded-full ${
+                                    notification.isRead ? 'bg-slate-300 dark:bg-slate-700' : 'bg-indigo-500'
+                                  }`}
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                                    {notification.title}
+                                  </span>
+                                  <span className="mt-1 block line-clamp-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                                    {notification.message}
+                                  </span>
+                                  <span className="mt-1 block text-[11px] text-slate-400">
+                                    {new Date(notification.createdAt).toLocaleString()}
+                                  </span>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="px-4 py-8 text-center text-sm text-slate-500 dark:text-slate-400">
+                          You are all caught up.
+                        </p>
+                      )}
+                    </div>
+                    <Link
+                      to="/reminders"
+                      onClick={() => setIsNotificationsOpen(false)}
+                      className="flex items-center justify-center gap-2 border-t border-slate-100 px-4 py-3 text-sm font-semibold text-indigo-600 hover:bg-slate-50 dark:border-slate-800 dark:text-indigo-400 dark:hover:bg-slate-800"
+                    >
+                      <CheckCheck aria-hidden="true" className="size-4" />
+                      View all in Reminders
+                    </Link>
+                  </section>
+                )}
+              </div>
               <Link to="/products/new" className="hidden sm:block">
                 <Button size="sm" leftIcon={<Plus aria-hidden="true" className="size-4" />}>
                   Add Product

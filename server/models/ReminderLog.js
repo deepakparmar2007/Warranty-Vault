@@ -23,6 +23,7 @@ const reminderLogSchema = new mongoose.Schema(
     },
     retryCount: { type: Number, default: 0 },
     errorMessage: { type: String, default: '' },
+    processingToken: { type: String, select: false },
   },
   { timestamps: true },
 );

@@ -5,11 +5,14 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
+import cron from 'node-cron';
 import { connectDB } from './config/db.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import authRoutes from './routes/authRoutes.js';
 import productRoutes from './routes/productRoutes.js';
 import documentRoutes from './routes/documentRoutes.js';
+import reminderRoutes from './routes/reminderRoutes.js';
+import { processReminders } from './services/reminderService.js';
 
 const app = express();
 
@@ -39,6 +42,7 @@ app.use(
 app.use('/api/auth', authRoutes);
 app.use('/api/products', productRoutes);
 app.use('/api/documents', documentRoutes);
+app.use('/api/reminders', reminderRoutes);
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -51,6 +55,17 @@ app.get('/api/health', (_req, res) => {
 
 app.use(notFoundHandler);
 app.use(errorHandler);
+
+if (process.env.NODE_ENV !== 'test') {
+  cron.schedule('0 9 * * *', async () => {
+    try {
+      const summary = await processReminders();
+      console.info('Daily warranty reminder run completed:', summary);
+    } catch (error) {
+      console.error(`Daily warranty reminder run failed: ${error.message}`);
+    }
+  });
+}
 
 const port = process.env.PORT || 5000;
 app.listen(port, () => {

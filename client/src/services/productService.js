@@ -5,6 +5,11 @@ export async function getProducts(params = {}, config = {}) {
   return data;
 }
 
+export async function getDashboardStats(config = {}) {
+  const { data } = await api.get('/products/stats', config);
+  return data;
+}
+
 export async function getProductById(id, config = {}) {
   const { data } = await api.get(`/products/${encodeURIComponent(id)}`, config);
   return data;

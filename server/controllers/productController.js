@@ -283,6 +283,82 @@ export async function getProducts(req, res) {
   });
 }
 
+export async function getDashboardStats(req, res) {
+  const referenceDate = new Date();
+  const thresholdDays = warrantyThreshold(req.user);
+  const [products, totalDocuments, recentDocuments] = await Promise.all([
+    Product.find({ userId: req.user._id }),
+    Document.countDocuments({ userId: req.user._id }),
+    Document.find({ userId: req.user._id })
+      .select('fileName documentType fileSize mimeType createdAt productId')
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .populate({
+        path: 'productId',
+        match: { userId: req.user._id },
+        select: 'name brand',
+      }),
+  ]);
+  const enrichedProducts = products.map((product) =>
+    enrichProductWithWarranty(product, thresholdDays, referenceDate),
+  );
+  const totalProducts = enrichedProducts.length;
+  const categoryTotals = new Map();
+  let activeCount = 0;
+  let expiringSoonCount = 0;
+  let expiredCount = 0;
+  let totalAssetValue = 0;
+  let protectedAssetValue = 0;
+
+  for (const product of enrichedProducts) {
+    const rawPrice = Number(product.purchasePrice);
+    const purchasePrice = Number.isFinite(rawPrice) ? rawPrice : 0;
+    const status = product.warrantyStatus.status;
+
+    totalAssetValue += purchasePrice;
+    if (status === 'Active') {
+      activeCount += 1;
+      protectedAssetValue += purchasePrice;
+    } else if (status === 'Expiring Soon') {
+      expiringSoonCount += 1;
+      protectedAssetValue += purchasePrice;
+    } else if (status === 'Expired') {
+      expiredCount += 1;
+    }
+
+    const category = categoryTotals.get(product.category) || { category: product.category, count: 0, totalValue: 0 };
+    category.count += 1;
+    category.totalValue += purchasePrice;
+    categoryTotals.set(product.category, category);
+  }
+
+  const roundCurrency = (amount) => Math.round((amount + Number.EPSILON) * 100) / 100;
+  const categoryStats = [...categoryTotals.values()]
+    .map((category) => ({ ...category, totalValue: roundCurrency(category.totalValue) }))
+    .sort((left, right) => right.count - left.count || left.category.localeCompare(right.category));
+  const recentlyAdded = [...enrichedProducts]
+    .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
+    .slice(0, 5);
+  const upcomingExpiries = enrichedProducts
+    .filter((product) => product.warrantyStatus.daysRemaining >= 0)
+    .sort((left, right) => left.warrantyStatus.daysRemaining - right.warrantyStatus.daysRemaining)
+    .slice(0, 5);
+
+  return res.status(200).json({
+    totalProducts,
+    activeCount,
+    expiringSoonCount,
+    expiredCount,
+    totalAssetValue: roundCurrency(totalAssetValue),
+    protectedAssetValue: roundCurrency(protectedAssetValue),
+    totalDocuments,
+    categoryStats,
+    upcomingExpiries,
+    recentlyAdded,
+    recentDocuments,
+  });
+}
+
 export async function getProductById(req, res) {
   if (!ownsProduct(req, res)) {
     return undefined;

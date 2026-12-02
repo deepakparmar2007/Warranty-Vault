@@ -35,6 +35,20 @@ const sortOptions = {
 };
 const statuses = new Set(['Active', 'Expiring Soon', 'Expired']);
 const dayMilliseconds = 24 * 60 * 60 * 1000;
+const csvColumns = [
+  'Product Name',
+  'Category',
+  'Brand',
+  'Seller',
+  'Purchase Date',
+  'Purchase Price (INR)',
+  'Invoice Number',
+  'Serial Number',
+  'Warranty Duration',
+  'Expiry Date',
+  'Status',
+  'Days Remaining',
+];
 
 function badRequest(res, message) {
   return res.status(400).json({ status: 'error', message });
@@ -176,6 +190,18 @@ function warrantyThreshold(user) {
   return user.expiringSoonThresholdDays || 30;
 }
 
+function escapeCsvField(value) {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (typeof value === 'string' && /^[\s]*[=+\-@]/.test(text)) {
+    text = `'${text}`;
+  }
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function csvDate(value) {
+  return value instanceof Date ? value.toISOString().slice(0, 10) : '';
+}
+
 export async function createProduct(req, res) {
   const { data, error } = validateProductInput(req.body, { requireAll: true });
   if (error) {
@@ -281,6 +307,44 @@ export async function getProducts(req, res) {
       limit,
     },
   });
+}
+
+export async function exportProductsCsv(req, res) {
+  const referenceDate = new Date();
+  const products = await Product.find({ userId: req.user._id }).sort({ createdAt: 1, _id: 1 });
+  const rows = products.map((product) => {
+    const enrichedProduct = enrichProductWithWarranty(
+      product,
+      warrantyThreshold(req.user),
+      referenceDate,
+    );
+    return [
+      enrichedProduct.name,
+      enrichedProduct.category,
+      enrichedProduct.brand,
+      enrichedProduct.seller,
+      csvDate(enrichedProduct.purchaseDate),
+      enrichedProduct.purchasePrice,
+      enrichedProduct.invoiceNumber,
+      enrichedProduct.serialNumber,
+      `${enrichedProduct.warrantyDuration} ${enrichedProduct.warrantyUnit}`,
+      csvDate(enrichedProduct.expiryDate),
+      enrichedProduct.warrantyStatus.status,
+      enrichedProduct.warrantyStatus.daysRemaining,
+    ];
+  });
+  const csv = [
+    csvColumns.map(escapeCsvField).join(','),
+    ...rows.map((row) => row.map(escapeCsvField).join(',')),
+  ].join('\r\n');
+
+  return res
+    .status(200)
+    .set({
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="warranty-vault-export.csv"',
+    })
+    .send(csv);
 }
 
 export async function getDashboardStats(req, res) {

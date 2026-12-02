@@ -2,12 +2,15 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { body, param } from 'express-validator';
 import {
+  changePassword,
+  deleteAccount,
   forgotPassword,
   getMe,
   login,
   logout,
   register,
   resetPassword,
+  updateProfile,
 } from '../controllers/authController.js';
 import { protect } from '../middleware/authMiddleware.js';
 
@@ -29,8 +32,8 @@ const emailRule = () =>
     .isEmail()
     .withMessage('Enter a valid email address.');
 
-const passwordRule = () =>
-  body('password')
+const passwordRule = (field = 'password') =>
+  body(field)
     .isString()
     .withMessage('Password is required.')
     .bail()
@@ -58,6 +61,46 @@ router.post(
 );
 router.post('/logout', logout);
 router.get('/me', protect, getMe);
+router.put(
+  '/profile',
+  protect,
+  body('name')
+    .isString()
+    .withMessage('Name is required.')
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage('Name is required.')
+    .isLength({ max: 80 })
+    .withMessage('Name must be 80 characters or fewer.'),
+  body('expiringSoonThresholdDays')
+    .isInt({ min: 1, max: 180 })
+    .withMessage('Warranty threshold must be an integer from 1 to 180 days.'),
+  updateProfile,
+);
+router.put(
+  '/change-password',
+  protect,
+  body('currentPassword')
+    .isString()
+    .withMessage('Current password is required.')
+    .bail()
+    .notEmpty()
+    .withMessage('Current password is required.'),
+  passwordRule('newPassword'),
+  changePassword,
+);
+router.delete(
+  '/account',
+  protect,
+  body('password')
+    .isString()
+    .withMessage('Password is required.')
+    .bail()
+    .notEmpty()
+    .withMessage('Password is required.'),
+  deleteAccount,
+);
 router.post('/forgot-password', createAuthLimiter(), emailRule(), forgotPassword);
 router.post(
   '/reset-password/:token',

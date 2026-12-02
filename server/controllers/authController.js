@@ -2,8 +2,17 @@ import { createHash, randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import nodemailer from 'nodemailer';
 import { validationResult } from 'express-validator';
+import Document from '../models/Document.js';
+import Notification from '../models/Notification.js';
+import Product from '../models/Product.js';
+import ReminderLog from '../models/ReminderLog.js';
 import User from '../models/User.js';
 import ReminderPreference from '../models/ReminderPreference.js';
+import {
+  ImageKitConfigurationError,
+  getImageKitClient,
+} from '../config/imagekit.js';
+import { deleteImageKitFileIfPresent } from '../services/imageKitService.js';
 import { generateToken } from '../utils/generateToken.js';
 
 const PASSWORD_SALT_ROUNDS = 10;
@@ -37,6 +46,16 @@ function publicUser(user) {
 
 function passwordResetHash(token) {
   return createHash('sha256').update(token).digest('hex');
+}
+
+function clearAuthCookie(res) {
+  const isProduction = process.env.NODE_ENV === 'production';
+  res.clearCookie('wv_token', {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? 'none' : 'lax',
+    path: '/',
+  });
 }
 
 async function deliverPasswordResetEmail(user, resetUrl) {
@@ -119,18 +138,131 @@ export async function login(req, res) {
 }
 
 export function logout(_req, res) {
-  const isProduction = process.env.NODE_ENV === 'production';
-  res.clearCookie('wv_token', {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
-    path: '/',
-  });
+  clearAuthCookie(res);
   return res.status(200).json({ message: 'Logged out successfully' });
 }
 
 export function getMe(req, res) {
   return res.status(200).json({ user: publicUser(req.user) });
+}
+
+export async function updateProfile(req, res) {
+  if (sendValidationErrors(req, res)) {
+    return;
+  }
+
+  const allowedFields = new Set(['name', 'expiringSoonThresholdDays']);
+  const unsupportedField = Object.keys(req.body || {}).find((field) => !allowedFields.has(field));
+  if (unsupportedField) {
+    return res.status(400).json({ message: `Unsupported profile field: ${unsupportedField}.` });
+  }
+
+  const name = req.body.name.trim();
+  if (!name) {
+    return res.status(400).json({ message: 'Name is required.' });
+  }
+  const expiringSoonThresholdDays = Number(req.body.expiringSoonThresholdDays);
+  if (!Number.isInteger(expiringSoonThresholdDays) || expiringSoonThresholdDays < 1 || expiringSoonThresholdDays > 180) {
+    return res.status(400).json({
+      message: 'expiringSoonThresholdDays must be an integer between 1 and 180.',
+    });
+  }
+
+  const user = await User.findByIdAndUpdate(
+    req.user._id,
+    { $set: { name, expiringSoonThresholdDays } },
+    { new: true, runValidators: true },
+  );
+  if (!user) {
+    return res.status(404).json({ message: 'User not found.' });
+  }
+
+  return res.status(200).json({ user: publicUser(user) });
+}
+
+export async function changePassword(req, res) {
+  if (sendValidationErrors(req, res)) {
+    return;
+  }
+
+  const allowedFields = new Set(['currentPassword', 'newPassword']);
+  const unsupportedField = Object.keys(req.body || {}).find((field) => !allowedFields.has(field));
+  if (unsupportedField) {
+    return res.status(400).json({ message: `Unsupported password field: ${unsupportedField}.` });
+  }
+
+  const user = await User.findById(req.user._id).select('+passwordHash');
+  if (!user) {
+    return res.status(404).json({ message: 'User not found.' });
+  }
+  if (!(await user.comparePassword(req.body.currentPassword))) {
+    return res.status(401).json({ message: 'Invalid current password.' });
+  }
+  if (await user.comparePassword(req.body.newPassword)) {
+    return res.status(400).json({ message: 'New password must be different from the current password.' });
+  }
+
+  user.passwordHash = await bcrypt.hash(req.body.newPassword, PASSWORD_SALT_ROUNDS);
+  user.resetPasswordToken = undefined;
+  user.resetPasswordExpires = undefined;
+  await user.save();
+
+  return res.status(200).json({ message: 'Password updated successfully' });
+}
+
+export async function deleteAccount(req, res) {
+  if (sendValidationErrors(req, res)) {
+    return;
+  }
+  if (Object.keys(req.body || {}).some((field) => field !== 'password')) {
+    return res.status(400).json({ message: 'Only password confirmation is accepted.' });
+  }
+
+  const user = await User.findById(req.user._id).select('+passwordHash');
+  if (!user) {
+    return res.status(404).json({ message: 'User not found.' });
+  }
+  if (!(await user.comparePassword(req.body.password))) {
+    return res.status(401).json({ message: 'Invalid password' });
+  }
+
+  const documents = await Document.find({ userId: user._id }).select('fileId').lean();
+  const fileIds = [...new Set(documents.map(({ fileId }) => fileId).filter(Boolean))];
+  if (fileIds.length > 0) {
+    let imagekit;
+    try {
+      imagekit = getImageKitClient();
+    } catch (error) {
+      if (!(error instanceof ImageKitConfigurationError)) {
+        throw error;
+      }
+      console.error(`Account deletion could not remove cloud files: ${error.message}`);
+    }
+
+    if (imagekit) {
+      for (const fileId of fileIds) {
+        try {
+          await deleteImageKitFileIfPresent(imagekit, fileId);
+        } catch (error) {
+          console.error(`Account deletion could not remove an ImageKit file: ${error.message}`);
+        }
+      }
+    }
+  }
+
+  await Promise.all([
+    Document.deleteMany({ userId: user._id }),
+    Product.deleteMany({ userId: user._id }),
+    Notification.deleteMany({ userId: user._id }),
+    ReminderLog.deleteMany({ userId: user._id }),
+    ReminderPreference.deleteMany({ userId: user._id }),
+  ]);
+  await User.deleteOne({ _id: user._id });
+  clearAuthCookie(res);
+
+  return res.status(200).json({
+    message: 'Account and all associated data permanently deleted',
+  });
 }
 
 export async function forgotPassword(req, res) {

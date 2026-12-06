@@ -12,12 +12,14 @@ import {
   ImageKitConfigurationError,
   getImageKitClient,
 } from '../config/imagekit.js';
+import { getPrimaryClientOrigin } from '../config/clientOrigins.js';
 import { deleteImageKitFileIfPresent } from '../services/imageKitService.js';
 import { generateToken } from '../utils/generateToken.js';
 
 const PASSWORD_SALT_ROUNDS = 10;
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
-const GENERIC_RESET_MESSAGE = 'If an account with that email exists, a reset link has been sent.';
+const GENERIC_RESET_MESSAGE =
+  'If an account with that email exists, a reset link will be sent. If it does not arrive, try again later.';
 
 function sendValidationErrors(req, res) {
   const validation = validationResult(req);
@@ -62,6 +64,11 @@ async function deliverPasswordResetEmail(user, resetUrl) {
   const { SMTP_HOST, SMTP_PASS, SMTP_USER } = process.env;
 
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) {
+    if (process.env.NODE_ENV === 'production') {
+      console.error('Password reset email delivery is not configured in production.');
+      return;
+    }
+
     console.info(`Password reset URL for ${user.email}: ${resetUrl}`);
     return;
   }
@@ -281,7 +288,7 @@ export async function forgotPassword(req, res) {
   user.resetPasswordExpires = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
   await user.save();
 
-  const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '');
+  const clientUrl = getPrimaryClientOrigin();
   const resetUrl = `${clientUrl}/reset-password/${rawToken}`;
   await deliverPasswordResetEmail(user, resetUrl);
 

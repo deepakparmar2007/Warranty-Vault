@@ -8,6 +8,7 @@ import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import cron from 'node-cron';
 import { connectDB } from './config/db.js';
+import { getClientOrigins } from './config/clientOrigins.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import { sanitizeMiddleware } from './middleware/sanitizeMiddleware.js';
 import authRoutes from './routes/authRoutes.js';
@@ -15,15 +16,9 @@ import productRoutes from './routes/productRoutes.js';
 import documentRoutes from './routes/documentRoutes.js';
 import reminderRoutes from './routes/reminderRoutes.js';
 import { processReminders } from './services/reminderService.js';
+import { getJwtSecret } from './utils/jwtSecret.js';
 
-const defaultClientOrigin = 'http://localhost:5173';
-const clientOrigins = (process.env.CLIENT_URL || defaultClientOrigin)
-  .split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
-if (clientOrigins.length === 0) {
-  clientOrigins.push(defaultClientOrigin);
-}
+const clientOrigins = getClientOrigins();
 
 const app = express();
 app.set('trust proxy', 1);
@@ -54,11 +49,12 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/reminders', reminderRoutes);
 
 app.get('/api/health', (_req, res) => {
-  res.json({
-    status: 'ok',
+  const databaseConnected = mongoose.connection.readyState === 1;
+  res.status(databaseConnected ? 200 : 503).json({
+    status: databaseConnected ? 'ok' : 'error',
     service: 'Warranty Vault API',
     timestamp: new Date().toISOString(),
-    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+    database: databaseConnected ? 'connected' : 'disconnected',
   });
 });
 
@@ -71,21 +67,38 @@ const isMainModule =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMainModule && process.env.NODE_ENV !== 'test') {
-  connectDB().catch((error) => {
-    console.error(`MongoDB connection failed: ${error.message}`);
-  });
-
-  cron.schedule('0 9 * * *', async () => {
-    try {
-      const summary = await processReminders();
-      console.info('Daily warranty reminder run completed:', summary);
-    } catch (error) {
-      console.error(`Daily warranty reminder run failed: ${error.message}`);
-    }
-  });
-
   const port = process.env.PORT || 5000;
-  app.listen(port, () => {
-    console.log(`Warranty Vault API listening on port ${port}`);
-  });
+  const startServer = async () => {
+    try {
+      if (process.env.NODE_ENV === 'production') {
+        getJwtSecret();
+        if (!process.env.MONGO_URI?.trim()) {
+          throw new Error('MONGO_URI must be configured in production.');
+        }
+      }
+
+      await connectDB();
+      if (process.env.NODE_ENV === 'production' && mongoose.connection.readyState !== 1) {
+        throw new Error('MongoDB must be connected before the production API can start.');
+      }
+
+      cron.schedule('0 9 * * *', async () => {
+        try {
+          const summary = await processReminders();
+          console.info('Daily warranty reminder run completed:', summary);
+        } catch (error) {
+          console.error(`Daily warranty reminder run failed: ${error.message}`);
+        }
+      });
+
+      app.listen(port, () => {
+        console.log(`Warranty Vault API listening on port ${port}`);
+      });
+    } catch (error) {
+      console.error(`Warranty Vault API startup failed: ${error.message}`);
+      process.exitCode = 1;
+    }
+  };
+
+  void startServer();
 }

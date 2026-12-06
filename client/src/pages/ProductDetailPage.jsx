@@ -22,6 +22,7 @@ import {
   StatusBadge,
 } from '../components/ui/index.js';
 import DocumentVaultSection from '../components/documents/DocumentVaultSection.jsx';
+import ProductImage from '../components/products/ProductImage.jsx';
 import { deleteProduct, getProductById } from '../services/productService.js';
 import {
   formatDaysRemaining,
@@ -81,9 +82,30 @@ function ProductDetailPage() {
   const closeDeleteModal = useCallback(() => setIsDeleteModalOpen(false), []);
   const updateDocuments = useCallback(
     (nextDocuments) => {
-      setProductResult((current) =>
-        current.id === id ? { ...current, documents: nextDocuments } : current,
-      );
+      setProductResult((current) => {
+        if (current.id !== id) {
+          return current;
+        }
+
+        const firstProductPhoto = nextDocuments
+          .filter((document) => document.documentType === 'Product Photo')
+          .sort(
+            (left, right) =>
+              new Date(left.createdAt) - new Date(right.createdAt) ||
+              left._id.localeCompare(right._id),
+          )[0];
+        return {
+          ...current,
+          documents: nextDocuments,
+          product: current.product
+            ? {
+                ...current.product,
+                productImageUrl: firstProductPhoto?.fileUrl || '',
+                productImageDocumentId: firstProductPhoto?._id || '',
+              }
+            : current.product,
+        };
+      });
     },
     [id],
   );
@@ -165,14 +187,22 @@ function ProductDetailPage() {
 
       <Card>
         <CardHeader className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-3">
-              <CardTitle className="text-2xl sm:text-3xl">{product.name}</CardTitle>
-              <StatusBadge status={status} />
+          <div className="flex min-w-0 items-start gap-4">
+            <ProductImage
+              src={product.productImageUrl}
+              documentId={product.productImageDocumentId}
+              alt={`${product.name} product photo`}
+              className="size-20"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3">
+                <CardTitle className="text-2xl sm:text-3xl">{product.name}</CardTitle>
+                <StatusBadge status={status} />
+              </div>
+              <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
+                {[product.brand, product.category].filter(Boolean).join(' · ')}
+              </p>
             </div>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              {[product.brand, product.category].filter(Boolean).join(' · ')}
-            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button

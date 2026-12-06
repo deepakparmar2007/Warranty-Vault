@@ -8,6 +8,7 @@ import {
   createSignedImageKitUrl,
   deleteImageKitFileIfPresent,
 } from '../services/imageKitService.js';
+import { createProductImageUrlMap } from '../services/productImageService.js';
 import { calculateExpiryDate, enrichProductWithWarranty } from '../services/warrantyService.js';
 
 const editableFields = new Set([
@@ -202,6 +203,37 @@ function csvDate(value) {
   return value instanceof Date ? value.toISOString().slice(0, 10) : '';
 }
 
+async function getProductImageUrls(products, userId) {
+  if (products.length === 0) {
+    return new Map();
+  }
+
+  const photoDocuments = await Document.find({
+    userId,
+    productId: { $in: products.map((product) => product._id) },
+    documentType: 'Product Photo',
+  })
+    .sort({ createdAt: 1, _id: 1 })
+    .select('productId fileUrl');
+  if (photoDocuments.length === 0) {
+    return new Map();
+  }
+
+  return createProductImageUrlMap(photoDocuments, getImageKitClient());
+}
+
+function productImageError(res, error) {
+  if (error instanceof ImageKitConfigurationError) {
+    return res.status(503).json({ status: 'error', message: error.message });
+  }
+
+  console.error(`ImageKit product photo URL generation failed: ${error.message}`);
+  return res.status(502).json({
+    status: 'error',
+    message: 'Product photos could not be loaded. Please try again.',
+  });
+}
+
 export async function createProduct(req, res) {
   const { data, error } = validateProductInput(req.body, { requireAll: true });
   if (error) {
@@ -295,11 +327,19 @@ export async function getProducts(req, res) {
       .limit(limit),
   ]);
   const thresholdDays = warrantyThreshold(req.user);
+  let imageUrls;
+  try {
+    imageUrls = await getProductImageUrls(products, req.user._id);
+  } catch (error) {
+    return productImageError(res, error);
+  }
 
   return res.status(200).json({
-    products: products.map((product) =>
-      enrichProductWithWarranty(product, thresholdDays, referenceDate),
-    ),
+    products: products.map((product) => ({
+      ...enrichProductWithWarranty(product, thresholdDays, referenceDate),
+      productImageUrl: imageUrls.get(product._id.toString())?.url || '',
+      productImageDocumentId: imageUrls.get(product._id.toString())?.documentId || '',
+    })),
     pagination: {
       total,
       page,
@@ -403,6 +443,17 @@ export async function getDashboardStats(req, res) {
   const recentlyAdded = [...enrichedProducts]
     .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
     .slice(0, 5);
+  let recentImageUrls;
+  try {
+    recentImageUrls = await getProductImageUrls(recentlyAdded, req.user._id);
+  } catch (error) {
+    return productImageError(res, error);
+  }
+  const recentlyAddedWithImages = recentlyAdded.map((product) => ({
+    ...product,
+    productImageUrl: recentImageUrls.get(product._id.toString())?.url || '',
+    productImageDocumentId: recentImageUrls.get(product._id.toString())?.documentId || '',
+  }));
   const upcomingExpiries = enrichedProducts
     .filter((product) => product.warrantyStatus.daysRemaining >= 0)
     .sort((left, right) => left.warrantyStatus.daysRemaining - right.warrantyStatus.daysRemaining)
@@ -418,7 +469,7 @@ export async function getDashboardStats(req, res) {
     totalDocuments,
     categoryStats,
     upcomingExpiries,
-    recentlyAdded,
+    recentlyAdded: recentlyAddedWithImages,
     recentDocuments,
   });
 }
@@ -436,7 +487,7 @@ export async function getProductById(req, res) {
   const documents = await Document.find({
     productId: product._id,
     userId: req.user._id,
-  }).sort({ createdAt: -1 });
+  }).sort({ createdAt: -1, _id: -1 });
   let accessibleDocuments = documents;
   if (documents.length > 0) {
     let imagekit;
@@ -463,8 +514,16 @@ export async function getProductById(req, res) {
     }
   }
 
+  const firstProductPhoto = [...accessibleDocuments]
+    .reverse()
+    .find((document) => document.documentType === 'Product Photo');
+
   return res.status(200).json({
-    product: enrichProductWithWarranty(product, warrantyThreshold(req.user)),
+    product: {
+      ...enrichProductWithWarranty(product, warrantyThreshold(req.user)),
+      productImageUrl: firstProductPhoto?.fileUrl || '',
+      productImageDocumentId: firstProductPhoto?._id?.toString() || '',
+    },
     documents: accessibleDocuments,
   });
 }

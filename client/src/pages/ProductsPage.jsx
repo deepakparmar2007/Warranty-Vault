@@ -13,6 +13,7 @@ import {
   SkeletonCard,
   StatusBadge,
 } from '../components/ui/index.js';
+import ProductImage from '../components/products/ProductImage.jsx';
 import useDebounce from '../hooks/useDebounce.js';
 import { PRODUCT_CATEGORIES } from '../utils/constants.js';
 import {
@@ -246,11 +247,19 @@ function ProductsPage() {
             {products.map((product) => (
               <Card key={product._id} className="flex h-full flex-col transition-shadow hover:shadow-md">
                 <CardHeader className="flex flex-row items-start justify-between gap-3 pb-4">
-                  <div className="min-w-0">
-                    <CardTitle className="truncate">{product.name}</CardTitle>
-                    <p className="mt-1 truncate text-sm text-slate-500 dark:text-slate-400">
-                      {product.brand || 'Brand not provided'}
-                    </p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <ProductImage
+                      src={product.productImageUrl}
+                      documentId={product.productImageDocumentId}
+                      alt={`${product.name} product photo`}
+                      className="size-14"
+                    />
+                    <div className="min-w-0">
+                      <CardTitle className="truncate">{product.name}</CardTitle>
+                      <p className="mt-1 truncate text-sm text-slate-500 dark:text-slate-400">
+                        {product.brand || 'Brand not provided'}
+                      </p>
+                    </div>
                   </div>
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                     <Tag aria-hidden="true" className="size-3" />

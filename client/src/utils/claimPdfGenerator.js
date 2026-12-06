@@ -159,7 +159,10 @@ export function generateClaimSummaryPDF({ user, product, documents = [] }) {
     documents.forEach((document, index) => {
       addRow(`Document ${index + 1} type`, document.documentType);
       addRow(`Document ${index + 1} file`, document.fileName);
-      addRow(`Document ${index + 1} cloud reference`, document.fileUrl);
+      addRow(
+        `Document ${index + 1} access`,
+        'Open this file from the Document Vault in Warranty Vault.',
+      );
       cursorY += 1;
     });
   }

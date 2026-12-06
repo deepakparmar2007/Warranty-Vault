@@ -13,7 +13,7 @@ import ReminderPreference from '../models/ReminderPreference.js';
 import User from '../models/User.js';
 
 process.env.NODE_ENV = 'test';
-process.env.CLIENT_URL = 'http://localhost:5173,https://warranty-vault.vercel.app';
+process.env.CLIENT_URL = 'http://localhost:5173,https://warranty-vault-two.vercel.app/';
 const { app } = await import('../server.js');
 const mongoUriConfigured = Boolean(process.env.MONGO_URI?.trim());
 const uniqueSuffix = `${Date.now()}_${randomUUID().replace(/-/g, '')}`;
@@ -55,17 +55,31 @@ after(async () => {
 });
 
 test('server trusts Render proxy and supports comma-separated CORS origins', async () => {
-  const allowedOrigin = 'https://warranty-vault.vercel.app';
+  const allowedOrigin = 'https://warranty-vault-two.vercel.app';
   assert.equal(app.get('trust proxy'), 1);
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
+    const preflight = await fetch(`http://127.0.0.1:${server.address().port}/api/products`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: allowedOrigin,
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'authorization,content-type',
+      },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), allowedOrigin);
+    assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
+    assert.match(preflight.headers.get('access-control-allow-headers'), /authorization/i);
+
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/health`, {
       headers: { Origin: allowedOrigin },
     });
-    assert.equal(response.status, 200);
+    assert.equal(response.status, 503);
     assert.equal(response.headers.get('access-control-allow-origin'), allowedOrigin);
     assert.equal(response.headers.get('access-control-allow-credentials'), 'true');
+    assert.equal((await response.json()).database, 'disconnected');
     assert.ok(response.headers.has('content-security-policy'));
   } finally {
     await new Promise((resolve, reject) => {

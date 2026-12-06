@@ -1,8 +1,7 @@
 import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
-
-const DEVELOPMENT_SECRET = 'fallback_dev_secret_change_in_prod';
+import { getJwtSecret } from '../utils/jwtSecret.js';
 
 function unauthorized(res) {
   return res.status(401).json({
@@ -23,7 +22,7 @@ export async function protect(req, res, next) {
   for (const token of tokens) {
     let decoded;
     try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET || DEVELOPMENT_SECRET);
+      decoded = jwt.verify(token, getJwtSecret());
     } catch {
       continue;
     }

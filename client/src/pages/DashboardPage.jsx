@@ -9,6 +9,7 @@ import {
   Clock3,
   FileText,
   IndianRupee,
+  Image as ImageIcon,
   Package,
   Plus,
   ReceiptText,
@@ -26,6 +27,7 @@ import {
   SkeletonCard,
   StatusBadge,
 } from '../components/ui/index.js';
+import ProductImage from '../components/products/ProductImage.jsx';
 import { useAuth } from '../context/useAuth.js';
 import { getDashboardStats } from '../services/productService.js';
 import {
@@ -289,7 +291,7 @@ function RecentActivityCard({ documents }) {
                 <li key={document._id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
                   <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-violet-50 text-violet-700 dark:bg-violet-950 dark:text-violet-300">
                     {document.mimeType?.startsWith('image/') ? (
-                      <FileText aria-hidden="true" className="size-4" />
+                      <ImageIcon aria-hidden="true" className="size-4" />
                     ) : (
                       <ReceiptText aria-hidden="true" className="size-4" />
                     )}
@@ -342,9 +344,12 @@ function RecentlyAddedCard({ products }) {
           <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {products.map((product) => (
               <li key={product._id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-                <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                  <Package aria-hidden="true" className="size-4" />
-                </span>
+                <ProductImage
+                  src={product.productImageUrl}
+                  documentId={product.productImageDocumentId}
+                  alt={`${product.name} product photo`}
+                  className="size-9 rounded-lg"
+                />
                 <div className="min-w-0 flex-1">
                   <Link
                     to={`/products/${product._id}`}

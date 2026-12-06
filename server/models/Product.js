@@ -44,7 +44,6 @@ const productSchema = new mongoose.Schema(
     },
     expiryDate: { type: Date, required: true, index: true },
     description: { type: String, trim: true, maxlength: 1000, default: '' },
-    productImageUrl: { type: String, default: '' },
   },
   { timestamps: true },
 );

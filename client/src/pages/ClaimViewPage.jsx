@@ -415,15 +415,14 @@ function ClaimViewPage() {
                     >
                       Download
                     </Button>
-                    <a
-                      href={document.fileUrl}
-                      target="_blank"
-                      rel="noreferrer"
+                    <Button
+                      size="sm"
+                      variant="ghost"
                       aria-label={`Open ${document.fileName} in a new tab`}
-                      className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      onClick={() => openDocumentFile(document)}
                     >
                       <ExternalLink aria-hidden="true" className="size-4" />
-                    </a>
+                    </Button>
                   </div>
                 </li>
               ))}

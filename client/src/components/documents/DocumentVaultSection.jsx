@@ -347,7 +347,7 @@ function DocumentVaultSection({ productId, documents = [], onDocumentsChange }) 
       >
         {previewDocument && (
           <div className="space-y-4">
-            {previewDocument.mimeType.startsWith('image/') ? (
+            {previewDocument.mimeType?.startsWith('image/') ? (
               <img
                 src={previewDocument.fileUrl}
                 alt={previewDocument.fileName}

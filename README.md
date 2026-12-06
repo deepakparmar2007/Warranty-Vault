@@ -253,7 +253,7 @@ The API requires a reachable MongoDB URI for registration and data-backed featur
 | `PORT` | No | API port; defaults to `5000`. Render may supply this automatically. |
 | `MONGO_URI` | Yes for data features | MongoDB connection string. Keep credentials private. |
 | `JWT_SECRET` | Yes for production | Long, random secret used to sign authentication tokens. |
-| `CLIENT_URL` | Yes for deployment | Allowed frontend origin(s), comma-separated when needed, e.g. `http://localhost:5173,https://your-app.vercel.app`. |
+| `CLIENT_URL` | Yes for deployment | Allowed frontend origin(s), comma-separated when needed, e.g. `http://localhost:5173,https://your-app.vercel.app`. The first origin is used to create password-reset links. |
 | `IMAGEKIT_PUBLIC_KEY` | For document storage | ImageKit public key. |
 | `IMAGEKIT_PRIVATE_KEY` | For document storage | Secret ImageKit private key. |
 | `IMAGEKIT_URL_ENDPOINT` | For document storage | ImageKit URL endpoint. |
